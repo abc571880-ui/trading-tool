@@ -33,6 +33,16 @@ function makeSignal(pair: string, price: number, prev: number, riskPct: number, 
   };
 }
 
+async function getYahoo(symbol: string) {
+  // Yahoo بيعطي سعر Live - بنجيبه عن طريق proxy عشان يشتغل من المتصفح
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1m&range=1d`;
+  const r = await fetch("https://api.allorigins.win/raw?url=" + encodeURIComponent(url));
+  const d = await r.json();
+  const meta = d?.chart?.result?.[0]?.meta;
+  if (!meta?.regularMarketPrice) return null;
+  return { price: meta.regularMarketPrice, prev: meta.chartPreviousClose || meta.previousClose };
+}
+
 export default function SignalsPage() {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [news, setNews] = useState<any[]>([]);
@@ -43,26 +53,21 @@ export default function SignalsPage() {
     try {
       const all: Signal[] = [];
 
-      // 1. فوركس من مصدر مجاني - open.er-api
-      try {
-        const r = await fetch("https://open.er-api.com/v6/latest/USD");
-        const d = await r.json();
-        const rates = d.rates;
-        // EUR/USD = 1 / EUR per USD
-        if (rates.EUR) all.push(makeSignal("EUR/USD", 1 / rates.EUR, 1 / rates.EUR * 0.999, 0.005, 4));
-        if (rates.GBP) all.push(makeSignal("GBP/USD", 1 / rates.GBP, 1 / rates.GBP * 0.999, 0.005, 4));
-        if (rates.JPY) all.push(makeSignal("USD/JPY", rates.JPY, rates.JPY * 0.999, 0.005, 2));
-      } catch {}
+      // فوركس + ذهب - Live من Yahoo
+      const jobs = [
+        { symbol: "EURUSD=X", pair: "EUR/USD", risk: 0.005, dec: 4 },
+        { symbol: "GBPUSD=X", pair: "GBP/USD", risk: 0.005, dec: 4 },
+        { symbol: "USDJPY=X", pair: "USD/JPY", risk: 0.005, dec: 2 },
+        { symbol: "GC=F", pair: "XAU/USD", risk: 0.008, dec: 2 },
+      ];
+      for (const j of jobs) {
+        try {
+          const y = await getYahoo(j.symbol);
+          if (y) all.push(makeSignal(j.pair, y.price, y.prev, j.risk, j.dec));
+        } catch {}
+      }
 
-      // 2. ذهب من مصدر مجاني - goldprice.org
-      try {
-       const r = await fetch("https://api.gold-api.com/price/XAU");
-const d = await r.json();
-const price = d.price;
-        if (price) all.push(makeSignal("XAU/USD", price, price * 0.999, 0.008, 2));
-      } catch {}
-
-      // 3. بيتكوين من Binance - مجاني بدون مفتاح
+      // بيتكوين - Live من Binance
       try {
         const r = await fetch("https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT");
         const d = await r.json();
@@ -71,7 +76,6 @@ const price = d.price;
 
       setSignals(all);
 
-      // 4. أخبار من Finnhub - هاد شغال عندك
       if (FINNHUB_KEY) {
         try {
           const nRes = await fetch(`https://finnhub.io/api/v1/news?category=general&token=${FINNHUB_KEY}`);
