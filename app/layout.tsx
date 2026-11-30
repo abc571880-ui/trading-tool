@@ -1,5 +1,6 @@
 import "./globals.css";
-export const metadata = {
+export const runtime = "edge";
+export const dynamic = "force-dynamic";
   title: "أداة التداول",
   description: "إشارات فوركس + أخبار حقيقية",
   manifest: "/manifest.json",
