@@ -56,9 +56,9 @@ export default function SignalsPage() {
 
       // 2. ذهب من مصدر مجاني - goldprice.org
       try {
-        const r = await fetch("https://data-asg.goldprice.org/db/XAUUSD.json");
-        const d = await r.json();
-        const price = d.items?.[0]?.curr;
+       const r = await fetch("https://api.gold-api.com/price/XAU");
+const d = await r.json();
+const price = d.price;
         if (price) all.push(makeSignal("XAU/USD", price, price * 0.999, 0.008, 2));
       } catch {}
 
