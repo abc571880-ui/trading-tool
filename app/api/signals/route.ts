@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-
+export const runtime = "edge";
 type SymbolConfig = {
   pair: string;
   symbol: string;
