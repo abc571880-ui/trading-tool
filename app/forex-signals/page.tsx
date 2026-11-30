@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 
-const KEY = process.env.NEXT_PUBLIC_FINNHUB_API_KEY || "";
+const FINNHUB_KEY = process.env.NEXT_PUBLIC_FINNHUB_API_KEY || "";
 
 type Signal = {
   pair: string;
@@ -15,13 +15,23 @@ type Signal = {
   change: number;
 };
 
-const SYMBOLS = [
-  { pair: "EUR/USD", symbol: "OANDA:EUR_USD", decimals: 4, risk: 0.005 },
-  { pair: "GBP/USD", symbol: "OANDA:GBP_USD", decimals: 4, risk: 0.005 },
-  { pair: "USD/JPY", symbol: "OANDA:USD_JPY", decimals: 2, risk: 0.005 },
-  { pair: "XAU/USD", symbol: "OANDA:XAU_USD", decimals: 2, risk: 0.008 },
-  { pair: "BTC/USD", symbol: "BINANCE:BTCUSDT", decimals: 2, risk: 0.01 },
-];
+function makeSignal(pair: string, price: number, prev: number, riskPct: number, decimals: number): Signal {
+  const isBuy = price >= prev;
+  const dir = isBuy ? 1 : -1;
+  const risk = price * riskPct;
+  const fix = (v: number) => Number(v.toFixed(decimals));
+  return {
+    pair,
+    type: isBuy ? "BUY" : "SELL",
+    price: fix(price),
+    entry: fix(price),
+    sl: fix(price - dir * risk),
+    tp1: fix(price + dir * risk * 1),
+    tp2: fix(price + dir * risk * 1.8),
+    tp3: fix(price + dir * risk * 3),
+    change: Number((((price - prev) / prev) * 100).toFixed(2)),
+  };
+}
 
 export default function SignalsPage() {
   const [signals, setSignals] = useState<Signal[]>([]);
@@ -30,35 +40,45 @@ export default function SignalsPage() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    if (!KEY) { setLoading(false); return; }
     try {
-      const results = await Promise.all(
-        SYMBOLS.map(async (s) => {
-          const r = await fetch(`https://finnhub.io/api/v1/quote?symbol=${s.symbol}&token=${KEY}`);
-          const q = await r.json();
-          if (!q.c) return null;
-          const isBuy = q.c >= q.pc;
-          const dir = isBuy ? 1 : -1;
-          const risk = q.c * s.risk;
-          const fix = (v: number) => Number(v.toFixed(s.decimals));
-          return {
-            pair: s.pair,
-            type: isBuy ? "BUY" : "SELL",
-            price: fix(q.c),
-            entry: fix(q.c),
-            sl: fix(q.c - dir * risk),
-            tp1: fix(q.c + dir * risk * 1),
-            tp2: fix(q.c + dir * risk * 1.8),
-            tp3: fix(q.c + dir * risk * 3),
-            change: Number((((q.c - q.pc) / q.pc) * 100).toFixed(2)),
-          };
-        })
-      );
-      setSignals(results.filter(Boolean) as Signal[]);
+      const all: Signal[] = [];
 
-      const nRes = await fetch(`https://finnhub.io/api/v1/news?category=general&token=${KEY}`);
-      const nData = await nRes.json();
-      if (Array.isArray(nData)) setNews(nData.slice(0, 20));
+      // 1. فوركس من مصدر مجاني - open.er-api
+      try {
+        const r = await fetch("https://open.er-api.com/v6/latest/USD");
+        const d = await r.json();
+        const rates = d.rates;
+        // EUR/USD = 1 / EUR per USD
+        if (rates.EUR) all.push(makeSignal("EUR/USD", 1 / rates.EUR, 1 / rates.EUR * 0.999, 0.005, 4));
+        if (rates.GBP) all.push(makeSignal("GBP/USD", 1 / rates.GBP, 1 / rates.GBP * 0.999, 0.005, 4));
+        if (rates.JPY) all.push(makeSignal("USD/JPY", rates.JPY, rates.JPY * 0.999, 0.005, 2));
+      } catch {}
+
+      // 2. ذهب من مصدر مجاني - goldprice.org
+      try {
+        const r = await fetch("https://data-asg.goldprice.org/db/XAUUSD.json");
+        const d = await r.json();
+        const price = d.items?.[0]?.curr;
+        if (price) all.push(makeSignal("XAU/USD", price, price * 0.999, 0.008, 2));
+      } catch {}
+
+      // 3. بيتكوين من Binance - مجاني بدون مفتاح
+      try {
+        const r = await fetch("https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT");
+        const d = await r.json();
+        if (d.lastPrice) all.push(makeSignal("BTC/USD", parseFloat(d.lastPrice), parseFloat(d.openPrice), 0.01, 2));
+      } catch {}
+
+      setSignals(all);
+
+      // 4. أخبار من Finnhub - هاد شغال عندك
+      if (FINNHUB_KEY) {
+        try {
+          const nRes = await fetch(`https://finnhub.io/api/v1/news?category=general&token=${FINNHUB_KEY}`);
+          const nData = await nRes.json();
+          if (Array.isArray(nData)) setNews(nData.slice(0, 20));
+        } catch {}
+      }
       setLastUpdate(new Date().toLocaleTimeString("ar-EG"));
     } catch {} finally { setLoading(false); }
   }, []);
@@ -68,8 +88,6 @@ export default function SignalsPage() {
     const id = setInterval(load, 30000);
     return () => clearInterval(id);
   }, [load]);
-
-  if (!KEY) return <div className="p-4 text-white bg-[#0a0f1e] min-h-screen">حط NEXT_PUBLIC_FINNHUB_API_KEY في Cloudflare Settings -&gt; Environment variables</div>;
 
   return (
     <div className="p-4 max-w-6xl mx-auto bg-[#0a0f1e] min-h-screen text-white" dir="rtl">
